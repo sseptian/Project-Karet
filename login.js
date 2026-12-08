@@ -49,7 +49,12 @@ function mapAuthError(err) {
 }
 
 function initFirebaseAuth() {
-  const activeConfig = typeof window.firebaseConfig !== 'undefined' ? window.firebaseConfig : null;
+  const activeConfig =
+    typeof firebaseConfig !== 'undefined'
+      ? firebaseConfig
+      : typeof window.firebaseConfig !== 'undefined'
+        ? window.firebaseConfig
+        : null;
   if (
     typeof window.firebase !== 'undefined' &&
     activeConfig &&
