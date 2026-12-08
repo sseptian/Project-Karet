@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Masuk | SiKaret</title>
+  <meta name="description" content="Halaman masuk operator SiKaret untuk membuka pembukuan gudang karet." />
+  <meta name="theme-color" content="#f4f3ef" />
+  <link rel="icon" type="image/svg+xml" href="assets/images/sikaret-logo.svg" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://esm.sh" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="landing.css" />
+</head>
+
+<body class="login-page-body">
+  <a href="#konten-login" class="skip-link">Lewati ke formulir masuk</a>
+
+  <div id="loginApp" class="login-app-root">
+    <noscript>
+      <main class="login-page-main">
+        <p class="form-alert">Aktifkan JavaScript di browser Anda untuk masuk ke SiKaret.</p>
+      </main>
+    </noscript>
+  </div>
+
+  <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+  <script defer src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+  <script defer src="firebase-config.js"></script>
+  <script type="module" src="login.js"></script>
+</body>
+
+</html>

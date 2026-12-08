@@ -9,10 +9,26 @@
 // ============================================================
 //  KONSTANTA & KONFIGURASI
 // ============================================================
-const LS_KEY_PENGEPUL = 'sikaret_pengepul';
-const LS_KEY_DEPOSIT = 'sikaret_deposit';
-const LS_KEY_PEMBELIAN = 'sikaret_pembelian';
-const LS_KEY_PENJUALAN = 'sikaret_penjualan_pabrik';
+const DATA_DOC_KEYS = ['pengepul', 'depositTransactions', 'pembelianTransactions', 'penjualanPabrik'];
+const LEGACY_ADMIN_EMAIL = 'admin@karet.id';
+
+function isLegacyAdminUser(user) {
+  return Boolean(user && user.email && user.email.trim().toLowerCase() === LEGACY_ADMIN_EMAIL);
+}
+
+function getUserStorageKeys() {
+  const prefix = currentUser && currentUser.uid ? `sikaret_${currentUser.uid}_` : 'sikaret_';
+  return {
+    pengepul: `${prefix}pengepul`,
+    deposit: `${prefix}deposit`,
+    pembelian: `${prefix}pembelian`,
+    penjualan: `${prefix}penjualan_pabrik`,
+  };
+}
+
+function getUserFirestoreDocId(uid, key) {
+  return `${uid}_${key}`;
+}
 
 // 1 Ton = 10 Kuintal (konversi resmi)
 const KW_PER_TON = 10;
@@ -37,7 +53,36 @@ let charts = {};
 // ============================================================
 //  INISIALISASI APLIKASI
 // ============================================================
-document.addEventListener('DOMContentLoaded', async () => {
+let hasBootedApp = false;
+let auth = null;
+let currentUser = null;
+let unsubscribeFirestore = null;
+
+/** Boot aplikasi utama setelah sesi pengguna terverifikasi */
+async function bootApp(user) {
+  currentUser = user;
+  const emailEl = document.getElementById('headerUserEmail');
+  if (emailEl && user && user.email) {
+    emailEl.textContent = user.email;
+  }
+
+  const handleSignOut = async () => {
+    try {
+      if (auth) await auth.signOut();
+    } catch (err) {
+      console.error('Sign out error:', err);
+    }
+    window.location.replace('login.html');
+  };
+
+  const btnLogout = document.getElementById('btnLogout');
+  const drawerBtnLogout = document.getElementById('drawerBtnLogout');
+  if (btnLogout) btnLogout.addEventListener('click', handleSignOut);
+  if (drawerBtnLogout) drawerBtnLogout.addEventListener('click', handleSignOut);
+
+  const gateOverlay = document.getElementById('authGateOverlay');
+  if (gateOverlay) gateOverlay.classList.add('hidden');
+
   await loadData();           // Muat dari LocalStorage atau JSON awal
   initTabs();                 // Setup navigasi tab
   setHeaderDate();            // Tampilkan tanggal hari ini
@@ -49,6 +94,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   bindFilterEvents();         // Pasang event listener filter
   bindDownloadEvents();       // Pasang event listener tombol download
   renderAll();                // Render semua tampilan
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  initFirebase();
+
+  if (!auth) {
+    const msgEl = document.getElementById('authGateMessage');
+    if (msgEl) {
+      msgEl.innerHTML = 'Konfigurasi Firebase Auth belum tersedia. <a href="index.html?view=landing" class="auth-gate-link">Kembali ke Halaman Utama</a>';
+    }
+    return;
+  }
+
+  auth.onAuthStateChanged(async (user) => {
+    if (!user) {
+      window.location.replace('login.html?reason=auth');
+      return;
+    }
+    if (!hasBootedApp) {
+      hasBootedApp = true;
+      await bootApp(user);
+    }
+  });
 });
 
 // ============================================================
@@ -60,23 +128,29 @@ const activeFirebaseConfig = typeof firebaseConfig !== 'undefined' ? firebaseCon
 let db = null;
 let isFirestoreInitialized = false;
 
-/** Inisialisasi Firebase & Cloud Firestore */
+/** Inisialisasi Firebase, Auth & Cloud Firestore */
 function initFirebase() {
+  if (isFirestoreInitialized && auth) return;
   try {
     if (typeof firebase !== 'undefined' && activeFirebaseConfig && activeFirebaseConfig.apiKey && activeFirebaseConfig.apiKey !== 'YOUR_API_KEY') {
       if (!firebase.apps || !firebase.apps.length) {
         firebase.initializeApp(activeFirebaseConfig);
       }
+      if (typeof firebase.auth === 'function') {
+        auth = firebase.auth();
+      }
       db = firebase.firestore();
 
-      // Aktifkan offline persistence (agar data tetap tersimpan saat sinyal hilang di kebun)
-      db.enablePersistence({ synchronizeTabs: true }).catch((err) => {
-        if (err.code === 'failed-precondition') {
-          console.warn('Firestore offline persistence: multi-tab aktif');
-        } else if (err.code === 'unimplemented') {
-          console.warn('Firestore offline persistence tidak didukung browser ini');
-        }
-      });
+      if (!isFirestoreInitialized) {
+        // Aktifkan offline persistence (agar data tetap tersimpan saat sinyal hilang di kebun)
+        db.enablePersistence({ synchronizeTabs: true }).catch((err) => {
+          if (err.code === 'failed-precondition') {
+            console.warn('Firestore offline persistence: multi-tab aktif');
+          } else if (err.code === 'unimplemented') {
+            console.warn('Firestore offline persistence tidak didukung browser ini');
+          }
+        });
+      }
       isFirestoreInitialized = true;
     } else {
       updateSyncStatus('offline', 'Mode Offline (Penyimpanan Lokal)');
@@ -115,31 +189,37 @@ function updateSyncStatus(status, text) {
  * 2. Setup listener Cloud Firestore secara realtime jika terhubung.
  */
 async function loadData() {
-  const storedPengepul = localStorage.getItem(LS_KEY_PENGEPUL);
-  const storedDeposit = localStorage.getItem(LS_KEY_DEPOSIT);
-  const storedPembelian = localStorage.getItem(LS_KEY_PEMBELIAN);
-  const storedPenjualan = localStorage.getItem(LS_KEY_PENJUALAN);
+  const keys = getUserStorageKeys();
+  const storedPengepul = localStorage.getItem(keys.pengepul);
+  const storedDeposit = localStorage.getItem(keys.deposit);
+  const storedPembelian = localStorage.getItem(keys.pembelian);
+  const storedPenjualan = localStorage.getItem(keys.penjualan);
 
   if (storedPengepul && storedDeposit && storedPembelian) {
-    // Data lokal sudah ada (data pembelian, deposit, & pengepul tetap terjaga utuh)
+    // Data lokal akun ini sudah ada
     appData.pengepul = JSON.parse(storedPengepul);
     appData.depositTransactions = JSON.parse(storedDeposit);
     appData.pembelianTransactions = JSON.parse(storedPembelian);
     appData.penjualanPabrik = storedPenjualan ? JSON.parse(storedPenjualan) : [];
-  } else {
-    // Pertama kali: muat dari data.json
-    try {
-      const res = await fetch('data.json');
-      const json = await res.json();
-      appData.pengepul = json.pengepul || [];
-      appData.depositTransactions = json.depositTransactions || [];
-      appData.pembelianTransactions = json.pembelianTransactions || [];
-      appData.penjualanPabrik = json.penjualanPabrik || [];
+  } else if (isLegacyAdminUser(currentUser)) {
+    // Migrasi cache lokal lama (jika ada) khusus untuk admin@karet.id
+    const legacyPengepul = localStorage.getItem('sikaret_pengepul');
+    const legacyDeposit = localStorage.getItem('sikaret_deposit');
+    const legacyPembelian = localStorage.getItem('sikaret_pembelian');
+    const legacyPenjualan = localStorage.getItem('sikaret_penjualan_pabrik');
+
+    if (legacyPengepul && legacyDeposit && legacyPembelian) {
+      appData.pengepul = JSON.parse(legacyPengepul);
+      appData.depositTransactions = JSON.parse(legacyDeposit);
+      appData.pembelianTransactions = JSON.parse(legacyPembelian);
+      appData.penjualanPabrik = legacyPenjualan ? JSON.parse(legacyPenjualan) : [];
       saveLocalBackup();
-    } catch (e) {
-      console.warn('data.json tidak ditemukan, mulai dengan data kosong.', e);
+    } else {
       appData = { pengepul: [], depositTransactions: [], pembelianTransactions: [], penjualanPabrik: [] };
     }
+  } else {
+    // Akun baru mulai dengan pembukuan kosong
+    appData = { pengepul: [], depositTransactions: [], pembelianTransactions: [], penjualanPabrik: [] };
   }
 
   // Hubungkan ke Cloud Firestore
@@ -147,93 +227,142 @@ async function loadData() {
   setupFirestoreSync();
 }
 
-/** Simpan ke cache lokal perangkat (LocalStorage) */
+/** Simpan ke cache lokal perangkat (LocalStorage) per akun */
 function saveLocalBackup() {
+  const keys = getUserStorageKeys();
   try {
-    localStorage.setItem(LS_KEY_PENGEPUL, JSON.stringify(appData.pengepul));
-    localStorage.setItem(LS_KEY_DEPOSIT, JSON.stringify(appData.depositTransactions));
-    localStorage.setItem(LS_KEY_PEMBELIAN, JSON.stringify(appData.pembelianTransactions));
-    localStorage.setItem(LS_KEY_PENJUALAN, JSON.stringify(appData.penjualanPabrik || []));
+    localStorage.setItem(keys.pengepul, JSON.stringify(appData.pengepul));
+    localStorage.setItem(keys.deposit, JSON.stringify(appData.depositTransactions));
+    localStorage.setItem(keys.pembelian, JSON.stringify(appData.pembelianTransactions));
+    localStorage.setItem(keys.penjualan, JSON.stringify(appData.penjualanPabrik || []));
   } catch (e) {
     console.warn('Gagal menyimpan cache LocalStorage:', e);
   }
 }
 
-/** Setup sinkronisasi Firestore realtime */
+/** Setup sinkronisasi Firestore realtime per akun */
 function setupFirestoreSync() {
-  if (!db) {
+  const uid = currentUser && currentUser.uid ? currentUser.uid : null;
+  if (!db || !uid) {
     updateSyncStatus('offline', 'Mode Offline (Penyimpanan Lokal)');
     return;
   }
 
   updateSyncStatus('syncing', 'Menghubungkan Cloud...');
 
-  db.collection('sikaret_data').onSnapshot((snapshot) => {
-    let cloudPengepul = null;
-    let cloudDeposit = null;
-    let cloudPembelian = null;
-    let cloudPenjualan = null;
+  if (unsubscribeFirestore) {
+    unsubscribeFirestore();
+    unsubscribeFirestore = null;
+  }
 
-    snapshot.forEach((doc) => {
-      const data = doc.data();
-      if (doc.id === 'pengepul' && Array.isArray(data.list)) {
-        cloudPengepul = data.list;
-      } else if (doc.id === 'depositTransactions' && Array.isArray(data.list)) {
-        cloudDeposit = data.list;
-      } else if (doc.id === 'pembelianTransactions' && Array.isArray(data.list)) {
-        cloudPembelian = data.list;
-      } else if (doc.id === 'penjualanPabrik' && Array.isArray(data.list)) {
-        cloudPenjualan = data.list;
+  const col = db.collection('sikaret_data');
+  const userDocIds = DATA_DOC_KEYS.map((key) => getUserFirestoreDocId(uid, key));
+  let legacyMigrationAttempted = false;
+
+  unsubscribeFirestore = col
+    .where(firebase.firestore.FieldPath.documentId(), 'in', userDocIds)
+    .onSnapshot(async (snapshot) => {
+      const cloudByDocId = {};
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        if (Array.isArray(data.list)) {
+          cloudByDocId[doc.id] = data.list;
+        }
+      });
+
+      const cloudPengepul = cloudByDocId[getUserFirestoreDocId(uid, 'pengepul')] ?? null;
+      const cloudDeposit = cloudByDocId[getUserFirestoreDocId(uid, 'depositTransactions')] ?? null;
+      const cloudPembelian = cloudByDocId[getUserFirestoreDocId(uid, 'pembelianTransactions')] ?? null;
+      const cloudPenjualan = cloudByDocId[getUserFirestoreDocId(uid, 'penjualanPabrik')] ?? null;
+
+      if (cloudPengepul !== null || cloudDeposit !== null || cloudPembelian !== null || cloudPenjualan !== null) {
+        // Ada data milik akun ini di Firestore
+        if (cloudPengepul !== null) appData.pengepul = cloudPengepul;
+        if (cloudDeposit !== null) appData.depositTransactions = cloudDeposit;
+        if (cloudPembelian !== null) appData.pembelianTransactions = cloudPembelian;
+        if (cloudPenjualan !== null) appData.penjualanPabrik = cloudPenjualan;
+
+        saveLocalBackup();
+        populateSelects();
+        renderAll();
+        updateSyncStatus('connected', 'Cloud Firebase Aktif');
+      } else if (isLegacyAdminUser(currentUser) && !legacyMigrationAttempted) {
+        // Migrasi data sesi lama (sikaret_data/<key>) ke akun admin@karet.id
+        legacyMigrationAttempted = true;
+        try {
+          const legacySnaps = await Promise.all(DATA_DOC_KEYS.map((key) => col.doc(key).get()));
+          let hasLegacyData = false;
+          const migrated = {
+            pengepul: appData.pengepul,
+            depositTransactions: appData.depositTransactions,
+            pembelianTransactions: appData.pembelianTransactions,
+            penjualanPabrik: appData.penjualanPabrik || [],
+          };
+
+          legacySnaps.forEach((docSnap, idx) => {
+            if (docSnap.exists) {
+              const data = docSnap.data();
+              if (Array.isArray(data.list)) {
+                migrated[DATA_DOC_KEYS[idx]] = data.list;
+                hasLegacyData = true;
+              }
+            }
+          });
+
+          if (hasLegacyData) {
+            appData = migrated;
+            saveLocalBackup();
+            populateSelects();
+            renderAll();
+          }
+        } catch (migrationErr) {
+          console.warn('Gagal memeriksa data lama untuk migrasi admin:', migrationErr);
+        }
+        saveData();
+      } else {
+        // Jika data akun ini di Firestore masih kosong, simpan state awal akun ini
+        saveData();
       }
+    }, (err) => {
+      console.warn('Firestore realtime sync notice:', err);
+      updateSyncStatus('warning', 'Mode Offline (Tersimpan di HP)');
     });
-
-    if (cloudPengepul !== null || cloudDeposit !== null || cloudPembelian !== null || cloudPenjualan !== null) {
-      // Ada data di Firestore
-      if (cloudPengepul !== null) appData.pengepul = cloudPengepul;
-      if (cloudDeposit !== null) appData.depositTransactions = cloudDeposit;
-      if (cloudPembelian !== null) appData.pembelianTransactions = cloudPembelian;
-      if (cloudPenjualan !== null) appData.penjualanPabrik = cloudPenjualan;
-
-      saveLocalBackup();
-      populateSelects();
-      renderAll();
-      updateSyncStatus('connected', 'Cloud Firebase Aktif');
-    } else {
-      // Jika Firestore masih kosong, upload data awal
-      console.log('Mengunggah data awal ke Cloud Firestore...');
-      saveData();
-    }
-  }, (err) => {
-    console.warn('Firestore realtime sync notice:', err);
-    updateSyncStatus('warning', 'Mode Offline (Tersimpan di HP)');
-  });
 }
 
-/** Simpan data ke LocalStorage & Cloud Firestore */
+/** Simpan data ke LocalStorage & Cloud Firestore per akun */
 function saveData() {
   // Selalu simpan ke perangkat lokal terlebih dahulu (responsif & instan)
   saveLocalBackup();
 
-  if (!db) return;
+  const uid = currentUser && currentUser.uid ? currentUser.uid : null;
+  if (!db || !uid) return;
 
   updateSyncStatus('syncing', 'Menyimpan ke Cloud...');
 
   const batch = db.batch();
   const col = db.collection('sikaret_data');
 
-  batch.set(col.doc('pengepul'), {
+  batch.set(col.doc(getUserFirestoreDocId(uid, 'pengepul')), {
+    uid,
+    email: currentUser.email || '',
     list: appData.pengepul,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   });
-  batch.set(col.doc('depositTransactions'), {
+  batch.set(col.doc(getUserFirestoreDocId(uid, 'depositTransactions')), {
+    uid,
+    email: currentUser.email || '',
     list: appData.depositTransactions,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   });
-  batch.set(col.doc('pembelianTransactions'), {
+  batch.set(col.doc(getUserFirestoreDocId(uid, 'pembelianTransactions')), {
+    uid,
+    email: currentUser.email || '',
     list: appData.pembelianTransactions,
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   });
-  batch.set(col.doc('penjualanPabrik'), {
+  batch.set(col.doc(getUserFirestoreDocId(uid, 'penjualanPabrik')), {
+    uid,
+    email: currentUser.email || '',
     list: appData.penjualanPabrik || [],
     updatedAt: firebase.firestore.FieldValue.serverTimestamp()
   });

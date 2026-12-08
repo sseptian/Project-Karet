@@ -3,3 +3,4 @@ firebase-config.js
 
 # Berkas cache & deploy internal
 .firebase/
+.vscode

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" fill="none" role="img" aria-label="Logo SiKaret">
+  <rect width="48" height="48" rx="11" fill="#1b4332" />
+  <path d="M13 12.5L24 20L35 12.5" stroke="#d1e2cb" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M24 22C24 22 29.5 27.2 29.5 30.2C29.5 33.24 27.04 35.7 24 35.7C20.96 35.7 18.5 33.24 18.5 30.2C18.5 27.2 24 22 24 22Z" fill="#f4f3ef" />
+  <path d="M14.5 36.5C18.2 39.8 29.8 39.8 33.5 36.5" stroke="#d1e2cb" stroke-width="3" stroke-linecap="round" />
+</svg>
